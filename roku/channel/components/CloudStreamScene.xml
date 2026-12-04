@@ -3,7 +3,7 @@
     <script type="text/brightscript" uri="pkg:/components/CloudStreamScene.brs" />
     <children>
         <Rectangle width="1920" height="1080" color="0x10151fff" />
-        <Label translation="[70,36]" text="CloudStream" width="1770" height="78" font="font:LargeBoldSystemFont" color="0x80caffff" />
+        <Label translation="[70,36]" text="CloudStream Roku 0.3" width="1770" height="78" font="font:LargeBoldSystemFont" color="0x80caffff" />
         <Label id="heading" translation="[70,125]" width="1780" height="60" font="font:LargeSystemFont" />
         <Label id="status" translation="[70,194]" width="1780" height="95" wrap="true" font="font:MediumSystemFont" />
         <LabelList id="menu" translation="[70,315]" itemSize="[610,60]" numRows="10" itemSpacing="[0,8]" />

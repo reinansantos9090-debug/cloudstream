@@ -16,14 +16,15 @@ import androidx.compose.ui.unit.dp
 fun RokuSettingsEntry() {
     val context=LocalContext.current
     val state by RokuSession.state.collectAsState()
+    val diagnostic by RokuSession.diagnostic.collectAsState()
     var open by remember{mutableStateOf(false)}
     var selected by remember{mutableStateOf(emptySet<String>())}
-    TextButton(onClick={open=true},modifier=Modifier.fillMaxWidth().padding(8.dp)){Text("CloudStream Roku")}
+    TextButton(onClick={open=true},modifier=Modifier.fillMaxWidth().padding(8.dp)){Text("CloudStream Roku "+RokuSession.VERSION)}
     if(open){
         val providers=remember(open){RokuSession.providers()}
-        AlertDialog(onDismissRequest={open=false},title={Text("Conectar à Roku")},text={
+        AlertDialog(onDismissRequest={open=false},title={Text("Conectar à Roku • "+RokuSession.VERSION)},text={
             Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState())){
-                Text("Selecione apenas fontes que você tem autorização para compartilhar. Use uma rede Wi-Fi privada. A TV reproduz links HTTPS diretos.")
+                Text("Selecione apenas fontes que você tem autorização para compartilhar. Use uma rede Wi-Fi privada. A TV reproduz fontes diretas autorizadas e compatíveis.")
                 if(!state.running){
                     providers.forEach{p->
                         Row(verticalAlignment=Alignment.CenterVertically){
@@ -44,6 +45,7 @@ fun RokuSettingsEntry() {
                     }
                     state.pin?.let{Text("Código: "+it,style=MaterialTheme.typography.headlineMedium)}
                 }
+                diagnostic?.let { Text("Última extração: "+it) }
                 state.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             }
         },confirmButton={

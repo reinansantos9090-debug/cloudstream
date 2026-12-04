@@ -55,6 +55,7 @@ internal object RokuMediaCompatibility {
                 path.endsWith(".mkv") -> "mkv"
                 path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".mov") -> "mp4"
                 // Many video add-ons return extensionless HTTP endpoints.
+                path.substringAfterLast('/').substringAfterLast('.', "") in setOf("php", "aspx", "ashx", "cgi", "jsp", "do") -> "mp4"
                 path.substringAfterLast('/').contains('.') -> null
                 else -> "mp4"
             }

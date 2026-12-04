@@ -1,4 +1,4 @@
-# CloudStream Roku — experimental 0.2
+# CloudStream Roku — experimental 0.3
 
 Companion channel for the Android fork. GPL-3.0, as in the repository root.
 No extensions or content are bundled. Only select providers for which you have
@@ -13,6 +13,11 @@ permission to share the content. This channel does not circumvent access control
 5. On Android open Settings > CloudStream Roku, select authorized extensions,
    and activate sharing. Open CloudStream Roku on TV and select Procurar celular.
 6. On Android select Conectar beside the Roku; enter the six-digit PIN on TV.
+7. Confirm both Android Settings and the Roku title say 0.3. Old bridge versions
+   cannot pair with the new channel. Stop the old sharing service first.
+8. If playback fails, use Testar player (MP4) / (HLS) in the TV menu. These play
+   public developer sample streams from MDN and Apple, independent of add-ons.
+   Android displays the most recent extraction counts without exposing URLs or credentials.
 
 ## Architecture and compatibility
 Android uses the installed APIRepository for home categories, paginated

@@ -25,6 +25,7 @@ sub init()
     m.syncJob=invalid
     m.pending=invalid
     m.lastPosition=-1
+    m.testMode=false
     m.query=""
     m.resultPage=1
     m.searchNext=false
@@ -61,7 +62,7 @@ end sub
 sub showConnect()
     m.page="connect"
     m.status.text="Ative CloudStream Roku nas configurações do Android. Os dispositivos devem estar no mesmo Wi-Fi."
-    render("Conectar celular",[{title:"Procurar celular",op:"discover"},{title:"Conectar por endereço",op:"manual"}],[])
+    render("Conectar celular",[{title:"Procurar celular",op:"discover"},{title:"Conectar por endereço",op:"manual"},{title:"Testar player (MP4)",op:"testMp4"},{title:"Testar player (HLS)",op:"testHls"}],[])
 end sub
 
 sub startJob(op as String, body as Object)
@@ -86,7 +87,7 @@ end sub
 sub showProvider()
     m.page="provider"
     m.status.text="Escolha uma opção ou navegue pelo catálogo."
-    render(m.provider,[{title:"Catálogo",op:"home"},{title:"Pesquisar",op:"search"},{title:"Minha lista",op:"favorites"},{title:"Trocar extensão",op:"providers"},{title:"Desconectar",op:"disconnect"}],[])
+    render(m.provider,[{title:"Catálogo",op:"home"},{title:"Pesquisar",op:"search"},{title:"Minha lista",op:"favorites"},{title:"Trocar extensão",op:"providers"},{title:"Desconectar",op:"disconnect"},{title:"Testar player (MP4)",op:"testMp4"},{title:"Testar player (HLS)",op:"testHls"}],[])
 end sub
 
 sub showCards(title as String, cards as Object, extra as Object)
@@ -140,9 +141,18 @@ sub onJob(event as Object)
         render("Celulares encontrados",buttons,[])
         m.status.text="No celular, selecione Conectar ao lado da sua Roku."
     else if op="hello"
+        if r.protocol<>3
+            m.status.text="APK Android antigo. Instale o APK CloudStream Roku 0.3, encerre o compartilhamento antigo e ative novamente."
+            return
+        end if
         m.status.text="No celular, aperte Conectar e depois digite o código."
         keyboard("pin","Código de seis números","")
     else if op="pair"
+        if r.protocol<>3
+            m.token=""
+            m.status.text="APK Android antigo. Atualize para CloudStream Roku 0.3 e reinicie o compartilhamento."
+            return
+        end if
         m.token=r.token
         showProviders()
     else if op="providers"
@@ -209,6 +219,16 @@ sub dispatch(a as Object)
     if op="pairDevice"
         m.origin=a.origin
         keyboard("pin","Código de seis números","")
+    else if op="testMp4" or op="testHls"
+        m.testMode=true
+        m.episode={title:"Teste público de reprodução"}
+        if op="testMp4"
+            m.chosen={url:"https://developer.mozilla.org/shared-assets/videos/flower.mp4",format:"mp4",headers:[]}
+        else
+            m.chosen={url:"https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",format:"hls",headers:[]}
+        end if
+        m.subs=[]
+        playVideo(0)
     else if op="selectProvider"
         m.provider=a.id
         showProvider()
@@ -236,6 +256,7 @@ sub dispatch(a as Object)
         m.episode=a.episode
         startJob("links",{id:m.episode.id})
     else if op="play"
+        m.testMode=false
         m.chosen=m.sources[a.index]
         if m.resumePosition>0
             dialog=CreateObject("roSGNode","Dialog")
@@ -314,6 +335,7 @@ sub playVideo(position as Integer)
     content.playStart=position
     content.httpCertificatesFile="common:/certs/ca-bundle.crt"
     content.httpSendClientCertificate=false
+    content.httpCookies=[]
     content.httpHeaders=[]
     if m.chosen.headers<>invalid then content.httpHeaders=m.chosen.headers
     tracks=[]
@@ -337,7 +359,7 @@ sub onPosition()
 end sub
 
 sub queueProgress(completed as Boolean)
-    if m.episode=invalid or m.token="" then return
+    if m.testMode or m.episode=invalid or m.token="" then return
     m.pending={id:m.episode.id,position:Int(m.video.position),duration:Int(m.video.duration),completed:completed}
     flushProgress()
 end sub
@@ -371,9 +393,14 @@ sub onVideoState()
     if m.video.state="finished"
         queueProgress(true)
         closeVideo()
+        if m.testMode then m.status.text="Teste concluído: o player reproduziu o vídeo público."
     else if m.video.state="error"
         closeVideo()
-        m.status.text="Falha ao reproduzir ("+m.video.errorCode.ToStr()+"). Verifique a fonte ou escolha outra opção."
+        if m.testMode
+            m.status.text="Falha no teste público ("+m.video.errorCode.ToStr()+"). Confira internet, firmware e codecs da TV."
+        else
+            m.status.text="Falha ao reproduzir ("+m.video.errorCode.ToStr()+"). Teste MP4/HLS no menu e escolha outra fonte autorizada."
+        end if
     else if m.video.state="paused"
         onPosition()
     end if
@@ -384,7 +411,9 @@ function onKeyEvent(key as String,press as Boolean) as Boolean
     if m.video.visible
         if key="back"
             onPosition()
+            wasPlaying=m.video.state="playing" or m.video.state="paused"
             closeVideo()
+            if m.testMode and wasPlaying then m.status.text="Teste público reproduzido com sucesso."
             return true
         end if
         return false

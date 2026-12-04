@@ -29,7 +29,10 @@ import kotlin.concurrent.thread
 internal data class RokuPeer(val ip: String, val name: String)
 internal data class RokuState(val running: Boolean = false, val peers: List<RokuPeer> = emptyList(), val pin: String? = null, val connected: String? = null, val error: String? = null, val origin: String? = null)
 internal object RokuSession {
+    const val VERSION = "0.3"
+    const val PROTOCOL = 3
     val state = MutableStateFlow(RokuState())
+    val diagnostic = MutableStateFlow<String?>(null)
     fun providers(): List<MainAPI> = APIHolder.apis.withLock { APIHolder.apis.toList() }.distinctBy { it.name }.sortedBy { it.name }
 }
 
@@ -77,6 +80,7 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                 }
             }
         }
+        RokuSession.diagnostic.value = null
         emit()
     }
     private fun active() = !closed && DataStoreHelper.currentAccount == account &&
@@ -94,6 +98,7 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
     }
     @Synchronized fun approve(ip:String) {
         if(!active() || ip !in peers) return
+        RokuSession.diagnostic.value=null
         connected=null; token=""; approved=ip; pin=(100000+random.nextInt(900000)).toString()
         expiry=System.currentTimeMillis()+120000; attempts=0
         sockets.forEach { runCatching { it.close() } }
@@ -112,7 +117,7 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                     peers[ip]=data.optString("name","Roku TV").take(80) to System.currentTimeMillis()
                     emit()
                 }
-                val bytes=JSONObject().put("type","cloudstream-android-v1").put("origin","http://"+local.address.hostAddress+":"+server.localPort).toString().toByteArray()
+                val bytes=JSONObject().put("type","cloudstream-android-v1").put("protocol",RokuSession.PROTOCOL).put("version",RokuSession.VERSION).put("origin","http://"+local.address.hostAddress+":"+server.localPort).toString().toByteArray()
                 udp.send(DatagramPacket(bytes,bytes.size,p.address,p.port))
             } catch(_:SocketTimeoutException) { if(!active()) { close(); return }; emit() }
             catch(_:Exception) { if(closed) return }
@@ -177,6 +182,7 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
     private suspend fun operation(op:String,b:JSONObject):JSONObject {
         if(!active()) return fail("Sessão encerrada.")
         when(op) {
+            "version" -> return ok().put("protocol",RokuSession.PROTOCOL).put("version",RokuSession.VERSION)
             "providers" -> return ok().put("items",JSONArray().apply { RokuSession.providers().filter { it.name in allowed }.forEach {
                 put(JSONObject().put("title",it.name).put("id",it.name).put("lang",it.lang).put("home",it.hasMainPage))
             } })
@@ -220,7 +226,8 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                 val counts=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.atomic.AtomicInteger>()
                 fun count(key:String) { counts.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet() }
                 // Honor the extension's existing casting support; do not retry as a non-casting client.
-                APIRepository(api(ep.parent.apiName)).loadLinks(ep.data,true,{ sub ->
+                RokuSession.diagnostic.value="Extraindo fontes autorizadas…"
+                val extractionOk=APIRepository(api(ep.parent.apiName)).loadLinks(ep.data,true,{ sub ->
                     val url=RokuMediaCompatibility.url(sub.url)
                     val path=runCatching { URI(url).path.orEmpty() }.getOrDefault("")
                     if(url.isNotEmpty() && sub.headers.isNullOrEmpty() && (path.endsWith(".srt",true)||path.endsWith(".vtt",true)))
@@ -241,14 +248,15 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                     }
                 })
                 val supported=synchronized(links) { links.distinctBy { it.optString("url")+"|"+it.optString("headers") }.sortedByDescending { it.optInt("quality") }.take(50) }
-                val diagnostic=JSONObject().apply { counts.forEach { (key,value) -> put(key,value.get()) }; put("compatible",supported.size) }
+                val diagnostic=JSONObject().apply { counts.forEach { (key,value) -> put(key,value.get()) }; put("compatible",supported.size); put("extractionOk",extractionOk); put("version",RokuSession.VERSION) }
+                RokuSession.diagnostic.value="Recebidas: "+(counts["received"]?.get()?:0)+" | Aceitas: "+supported.size+" | Formato: "+(counts["format"]?.get()?:0)+" | Endereço: "+(counts["address"]?.get()?:0)+" | Cabeçalhos: "+(counts["headers"]?.get()?:0)+" | Proteção/verificação: "+(counts["protection"]?.get()?:0)+" | Faixas separadas: "+(counts["tracks"]?.get()?:0)
                 if(supported.isEmpty()) {
                     val total=counts["received"]?.get()?:0
-                    val message=if(total==0) "A extensão não retornou vídeos para reprodução externa. Confira a fonte no Android."
+                    val message=if(total==0) (if(extractionOk) "A extensão não retornou vídeos para reprodução externa." else "A extração de vídeos falhou ou não oferece reprodução externa.")+" Confira no Android."
                         else "Nenhuma das $total fontes é compatível. Formatos: "+(counts["format"]?.get()?:0)+
                             " • endereços: "+(counts["address"]?.get()?:0)+" • cabeçalhos não suportados: "+(counts["headers"]?.get()?:0)+
                             " • proteção/verificação: "+(counts["protection"]?.get()?:0)+" • faixas separadas: "+(counts["tracks"]?.get()?:0)+"."
-                    return fail(message).put("diagnostic",diagnostic)
+                    return fail("[Android "+RokuSession.VERSION+"] "+message).put("diagnostic",diagnostic)
                 }
                 val pos=DataStoreHelper.getViewPos(ep.id)
                 return ok().put("items",JSONArray(supported)).put("subs",JSONArray(synchronized(subs){subs.distinctBy { it.optString("url") }.take(20)})).put("position",(pos?.position?:0)/1000).put("diagnostic",diagnostic)
@@ -296,9 +304,10 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                 if(peers.size<20 || ip in peers) peers[ip]=b.optString("name","Roku TV").take(80) to System.currentTimeMillis()
                 emit()
             }
-            ok()
+            ok().put("protocol",RokuSession.PROTOCOL).put("version",RokuSession.VERSION)
         } else if(req[1]=="/pair") {
-            val key=pair(ip,b.optString("code"));if(key==null)fail("Código inválido ou expirado.") else ok().put("token",key)
+            if(b.optInt("protocol")!=RokuSession.PROTOCOL) fail("Atualize o ZIP Roku para "+RokuSession.VERSION+".")
+            else { val key=pair(ip,b.optString("code"));if(key==null)fail("Código inválido ou expirado.") else ok().put("token",key).put("protocol",RokuSession.PROTOCOL).put("version",RokuSession.VERSION) }
         } else if(parts.size==3 && authorized(ip,parts[1])) {
             try { synchronized(apiLock) { if(!authorized(ip,parts[1])) fail("Sessão encerrada.") else runBlocking { withTimeout(90000) { operation(parts[2],b) } } } }
             catch(_:Exception){fail("Não foi possível concluir a operação.")}

@@ -11,6 +11,8 @@ class RokuMediaCompatibilityTest {
         assertEquals("mkv", RokuMediaCompatibility.format("https://media.example.org/video.mkv", "VIDEO"))
         assertNull(RokuMediaCompatibility.format("https://media.example.org/video", "TORRENT"))
         assertNull(RokuMediaCompatibility.format("https://media.example.org/index.html", "VIDEO"))
+        assertEquals("mp4", RokuMediaCompatibility.format("https://media.example.org/play.php?id=1", "VIDEO"))
+        assertNull(RokuMediaCompatibility.format("https://media.example.org/manifest.json", "VIDEO"))
     }
 
     @Test fun ordinaryHeadersAndNoCredentials() {

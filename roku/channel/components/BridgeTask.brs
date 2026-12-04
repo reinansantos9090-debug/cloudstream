@@ -37,7 +37,11 @@ function discover() as Object
                             sender = udp.GetReceivedFromAddress()
                             if sender <> invalid
                                 host = response.origin.Split("/")[2].Split(":")[0]
-                                if sender.GetHostName() = host then found[response.origin] = {title:"CloudStream Android",origin:response.origin}
+                                if sender.GetHostName() = host
+                                    version="antigo"
+                                    if response.version<>invalid then version=response.version
+                                    found[response.origin] = {title:"CloudStream Android "+version,origin:response.origin}
+                                end if
                             end if
                         end if
                     end if
@@ -89,7 +93,7 @@ sub runJob()
     else if op = "pair"
         if validOrigin(data.origin)
             pattern = CreateObject("roRegex","^[0-9]{6}$","")
-            if pattern.IsMatch(data.code) then result = request(data.origin+"/pair",{code:data.code})
+            if pattern.IsMatch(data.code) then result = request(data.origin+"/pair",{code:data.code,protocol:3})
         end if
     else
         if validOrigin(data.origin)
