@@ -1,0 +1,32 @@
+name: CloudStream Roku
+on:
+  pull_request:
+    paths:
+      - 'roku/**'
+      - '.github/workflows/roku.yml'
+  push:
+    branches: [master, feat/roku-cloudstream]
+    paths:
+      - 'roku/**'
+      - '.github/workflows/roku.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate BrightScript and SceneGraph
+        working-directory: roku
+        run: npx --yes --package=brighterscript@0.70.4 bsc --project bsconfig.json
+      - name: Package Roku
+        run: python3 roku/tools/package.py roku/dist/CloudStream-Roku.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CloudStream-Roku
+          path: roku/dist/CloudStream-Roku.zip
+          if-no-files-found: error
