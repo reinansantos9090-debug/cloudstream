@@ -9,7 +9,8 @@ import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.result.getId
 import com.lagradost.cloudstream3.ui.result.VideoWatchState
 import com.lagradost.cloudstream3.utils.DataStoreHelper
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.DrmExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkPlayList
 import com.lagradost.cloudstream3.mvvm.Resource
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -32,8 +33,8 @@ internal object RokuSession {
     fun providers(): List<MainAPI> = APIHolder.apis.withLock { APIHolder.apis.toList() }.distinctBy { it.name }.sortedBy { it.name }
 }
 
-/** Only explicitly selected, authorized providers are visible. No URL proxy,
- * credential forwarding, extension installation, DRM or access-control bypass. */
+/** Only explicitly selected, authorized providers are visible. Direct native playback;
+ * no credential forwarding, DRM or access-control bypass. */
 internal class RokuBridge(context: Context, private val allowed: Set<String>, private val onClosed: () -> Unit) : Closeable {
     private val account = DataStoreHelper.currentAccount
     private val cm = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
@@ -166,6 +167,7 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                 add(e.data,parent+(e.season?:0)*100000+n+1,n,e.season,e.name?:"Episódio "+n,"")
             }
             is MovieLoadResponse -> add(r.dataUrl,parent,0,null,r.name,"")
+            is LiveStreamLoadResponse -> add(r.dataUrl,parent,0,null,r.name,"")
         }
         return ok().put("id",key).put("title",r.name.take(200)).put("plot",r.plot.orEmpty().take(2500))
             .put("poster",if(r.posterHeaders.isNullOrEmpty()) secureUrl(r.posterUrl) else "")
@@ -215,21 +217,41 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                 val ep=episodes[b.optString("id")] ?: return fail("Abra novamente os episódios.")
                 val links=java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
                 val subs=java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+                val counts=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.atomic.AtomicInteger>()
+                fun count(key:String) { counts.computeIfAbsent(key) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet() }
+                // Honor the extension's existing casting support; do not retry as a non-casting client.
                 APIRepository(api(ep.parent.apiName)).loadLinks(ep.data,true,{ sub ->
-                    // Plain public external SRT/VTT only. No credentials.
-                    val url=secureUrl(sub.url)
-                    if(sub.headers.isNullOrEmpty() && (url.substringBefore('?').endsWith(".srt",true)||url.substringBefore('?').endsWith(".vtt",true)))
+                    val url=RokuMediaCompatibility.url(sub.url)
+                    val path=runCatching { URI(url).path.orEmpty() }.getOrDefault("")
+                    if(url.isNotEmpty() && sub.headers.isNullOrEmpty() && (path.endsWith(".srt",true)||path.endsWith(".vtt",true)))
                         subs.add(JSONObject().put("url",url).put("name",sub.lang.take(80)).put("language",sub.langTag ?: "und"))
                 },{ link ->
-                    val url=secureUrl(link.url)
-                    val format=when(link.type) { ExtractorLinkType.VIDEO -> if(url.substringBefore('?').endsWith(".mkv",true)) "mkv" else "mp4"; ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "" }
-                    if(url.isNotBlank() && format.isNotBlank() && link.headers.isEmpty() && link.referer.isBlank() && link.audioTracks.isEmpty() && link.extractorData==null)
-                        links.add(JSONObject().put("title",link.name.take(160)).put("quality",link.quality).put("format",format).put("url",url))
+                    count("received")
+                    val url=RokuMediaCompatibility.url(link.url,allowHttp=true)
+                    val format=RokuMediaCompatibility.format(url,link.type.name)
+                    val headers=RokuMediaCompatibility.headers(link.getAllHeaders(),url)
+                    when {
+                        link is DrmExtractorLink || !link.extractorData.isNullOrBlank() -> count("protection")
+                        link is ExtractorLinkPlayList || link.audioTracks.isNotEmpty() -> count("tracks")
+                        url.isBlank() -> count("address")
+                        format==null -> count("format")
+                        headers==null -> count("headers")
+                        else -> links.add(JSONObject().put("title",link.name.take(160)).put("quality",link.quality)
+                            .put("format",format).put("url",url).put("headers",JSONArray(headers)))
+                    }
                 })
-                val supported=synchronized(links) { links.distinctBy { it.optString("url") }.sortedByDescending { it.optInt("quality") }.take(50) }
-                if(supported.isEmpty()) return fail("Nenhuma fonte direta compatível. Fontes com autenticação, cabeçalhos especiais ou proteção não são encaminhadas.")
+                val supported=synchronized(links) { links.distinctBy { it.optString("url")+"|"+it.optString("headers") }.sortedByDescending { it.optInt("quality") }.take(50) }
+                val diagnostic=JSONObject().apply { counts.forEach { (key,value) -> put(key,value.get()) }; put("compatible",supported.size) }
+                if(supported.isEmpty()) {
+                    val total=counts["received"]?.get()?:0
+                    val message=if(total==0) "A extensão não retornou vídeos para reprodução externa. Confira a fonte no Android."
+                        else "Nenhuma das $total fontes é compatível. Formatos: "+(counts["format"]?.get()?:0)+
+                            " • endereços: "+(counts["address"]?.get()?:0)+" • cabeçalhos não suportados: "+(counts["headers"]?.get()?:0)+
+                            " • proteção/verificação: "+(counts["protection"]?.get()?:0)+" • faixas separadas: "+(counts["tracks"]?.get()?:0)+"."
+                    return fail(message).put("diagnostic",diagnostic)
+                }
                 val pos=DataStoreHelper.getViewPos(ep.id)
-                return ok().put("items",JSONArray(supported)).put("subs",JSONArray(synchronized(subs){subs.distinctBy { it.optString("url") }.take(20)})).put("position",(pos?.position?:0)/1000)
+                return ok().put("items",JSONArray(supported)).put("subs",JSONArray(synchronized(subs){subs.distinctBy { it.optString("url") }.take(20)})).put("position",(pos?.position?:0)/1000).put("diagnostic",diagnostic)
             }
             "progress" -> {
                 val ep=episodes[b.optString("id")] ?: return fail("Episódio indisponível.")

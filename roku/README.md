@@ -1,4 +1,4 @@
-# CloudStream Roku — experimental 0.1
+# CloudStream Roku — experimental 0.2
 
 Companion channel for the Android fork. GPL-3.0, as in the repository root.
 No extensions or content are bundled. Only select providers for which you have
@@ -24,10 +24,14 @@ The local server is opt-in, foreground, limited to one paired IP, random
 change invalidates the session. Local HTTP is not encrypted; only use a
 trusted private LAN. Stop the service to revoke access.
 
-Playback is direct HTTPS from a compatible authorized source. No streaming
-proxy, DRM bypass, cookies, custom authorization headers, torrent, external
-audio merging, extractor verification or extension installation on TV.
-Some extensions require headers and will not work. Internet is required
+Playback uses Roku's native direct HTTP(S) transport for compatible authorized
+MP4, MKV, HLS and DASH sources, including video add-ons that return ordinary
+castable video links. HTTPS sources can include ordinary non-sensitive HTTP
+headers (Accept, Accept-Language, User-Agent, Referer and Origin). Credentials,
+unknown headers, DRM, extractor verification, torrent, separate audio and
+playlist concatenation are not forwarded. The casting flag is respected; no
+retry as a non-casting client. No streaming proxy or credential transfer.
+Some extensions will not work. Diagnostics count returned and rejected links. Internet is required
 for online video and extension APIs. Roku native track options depend on
 the device and media. The phone must remain available for catalogue operations
 and sync. There is no guarantee of hardware compatibility until physical testing.

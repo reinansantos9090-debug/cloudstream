@@ -185,6 +185,7 @@ sub onJob(event as Object)
             actions.Push({title:source.title+" • "+source.quality.ToStr()+"p • "+source.format,op:"play",index:i})
         end for
         render("Fontes e qualidade",actions,[])
+        m.status.text=m.sources.Count().ToStr()+" fonte(s) compatível(is). A reprodução depende da disponibilidade e dos codecs da TV."
     end if
 end sub
 
@@ -311,6 +312,10 @@ sub playVideo(position as Integer)
     content.url=m.chosen.url
     content.streamFormat=m.chosen.format
     content.playStart=position
+    content.httpCertificatesFile="common:/certs/ca-bundle.crt"
+    content.httpSendClientCertificate=false
+    content.httpHeaders=[]
+    if m.chosen.headers<>invalid then content.httpHeaders=m.chosen.headers
     tracks=[]
     for each caption in m.subs
         tracks.Push({Language:caption.language,Description:caption.name,TrackName:caption.url})
@@ -368,7 +373,7 @@ sub onVideoState()
         closeVideo()
     else if m.video.state="error"
         closeVideo()
-        m.status.text="Fonte incompatível ou indisponível nesta Roku. Escolha outra fonte autorizada."
+        m.status.text="Falha ao reproduzir ("+m.video.errorCode.ToStr()+"). Verifique a fonte ou escolha outra opção."
     else if m.video.state="paused"
         onPosition()
     end if
