@@ -93,7 +93,7 @@ sub runJob()
     else if op = "pair"
         if validOrigin(data.origin)
             pattern = CreateObject("roRegex","^[0-9]{6}$","")
-            if pattern.IsMatch(data.code) then result = request(data.origin+"/pair",{code:data.code,protocol:3})
+            if pattern.IsMatch(data.code) then result = request(data.origin+"/pair",{code:data.code,protocol:4})
         end if
     else
         if validOrigin(data.origin)

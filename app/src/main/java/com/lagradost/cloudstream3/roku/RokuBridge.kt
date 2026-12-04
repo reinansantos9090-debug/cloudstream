@@ -29,8 +29,8 @@ import kotlin.concurrent.thread
 internal data class RokuPeer(val ip: String, val name: String)
 internal data class RokuState(val running: Boolean = false, val peers: List<RokuPeer> = emptyList(), val pin: String? = null, val connected: String? = null, val error: String? = null, val origin: String? = null)
 internal object RokuSession {
-    const val VERSION = "0.3"
-    const val PROTOCOL = 3
+    const val VERSION = "0.4"
+    const val PROTOCOL = 4
     val state = MutableStateFlow(RokuState())
     val diagnostic = MutableStateFlow<String?>(null)
     fun providers(): List<MainAPI> = APIHolder.apis.withLock { APIHolder.apis.toList() }.distinctBy { it.name }.sortedBy { it.name }
@@ -187,11 +187,28 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>, pr
                 put(JSONObject().put("title",it.name).put("id",it.name).put("lang",it.lang).put("home",it.hasMainPage))
             } })
             "home" -> {
-                val a=api(b.getString("provider")); val res=APIRepository(a).getMainPage(b.optInt("page",1).coerceIn(1,50))
-                val data=(res as? Resource.Success)?.value ?: return fail("Catálogo indisponível.")
+                val a=api(b.getString("provider"))
+                // Enumerate categories without fetching any remote page.
                 val groups=JSONArray()
-                data.filterNotNull().flatMap { it.items }.take(16).forEach { groups.put(JSONObject().put("title",it.name).put("items",cards(it.list))) }
+                a.mainPage.forEachIndexed { index, entry ->
+                    groups.put(JSONObject().put("title",entry.name).put("index",index))
+                }
                 return ok().put("groups",groups)
+            }
+            "category" -> {
+                val a=api(b.getString("provider"))
+                val index=b.optInt("index",-1)
+                if(index !in a.mainPage.indices) return fail("Categoria indisponível.")
+                val repository=APIRepository(a)
+                val page=b.optInt("page",1).coerceIn(1,50)
+                if(page>1) repository.waitForHomeDelay()
+                val result=repository.getMainPage(page,index)
+                val data=(result as? Resource.Success)?.value?.filterNotNull() ?: return fail("Categoria indisponível.")
+                val groups=JSONArray()
+                data.flatMap { it.items }.take(16).forEach { group ->
+                    groups.put(JSONObject().put("title",group.name).put("items",cards(group.list)))
+                }
+                return ok().put("groups",groups).put("next",data.any { it.hasNext })
             }
             "search" -> {
                 val q=b.optString("query").trim().take(150)

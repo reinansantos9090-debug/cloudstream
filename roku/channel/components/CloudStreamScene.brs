@@ -30,6 +30,18 @@ sub init()
     m.resultPage=1
     m.searchNext=false
     m.backPage="provider"
+    m.homeGroups=[]
+    m.categoryGroups=[]
+    m.categoryIndex=-1
+    m.categoryPage=1
+    m.categoryNext=false
+    m.cardSnapshot=invalid
+    m.pageCache={}
+    m.cacheOrder=[]
+    m.cacheClock=CreateObject("roTimespan")
+    m.cacheClock.Mark()
+    m.underruns=0
+    m.video.ObserveField("bufferingStatus","onBuffering")
     showConnect()
 end sub
 
@@ -62,7 +74,7 @@ end sub
 sub showConnect()
     m.page="connect"
     m.status.text="Ative CloudStream Roku nas configurações do Android. Os dispositivos devem estar no mesmo Wi-Fi."
-    render("Conectar celular",[{title:"Procurar celular",op:"discover"},{title:"Conectar por endereço",op:"manual"},{title:"Testar player (MP4)",op:"testMp4"},{title:"Testar player (HLS)",op:"testHls"}],[])
+    render("Conectar celular",[{title:"Procurar celular",op:"discover"},{title:"Conectar por endereço",op:"manual"},{title:"Testar player (MP4)",op:"testMp4"},{title:"Testar HLS (480p)",op:"testHls"},{title:"Testar HLS (adaptativo)",op:"testHlsAdaptive"}],[])
 end sub
 
 sub startJob(op as String, body as Object)
@@ -87,7 +99,7 @@ end sub
 sub showProvider()
     m.page="provider"
     m.status.text="Escolha uma opção ou navegue pelo catálogo."
-    render(m.provider,[{title:"Catálogo",op:"home"},{title:"Pesquisar",op:"search"},{title:"Minha lista",op:"favorites"},{title:"Trocar extensão",op:"providers"},{title:"Desconectar",op:"disconnect"},{title:"Testar player (MP4)",op:"testMp4"},{title:"Testar player (HLS)",op:"testHls"}],[])
+    render(m.provider,[{title:"Catálogo",op:"home"},{title:"Pesquisar",op:"search"},{title:"Minha lista",op:"favorites"},{title:"Trocar extensão",op:"providers"},{title:"Desconectar",op:"disconnect"},{title:"Testar player (MP4)",op:"testMp4"},{title:"Testar HLS (480p)",op:"testHls"},{title:"Testar HLS (adaptativo)",op:"testHlsAdaptive"}],[])
 end sub
 
 sub showCards(title as String, cards as Object, extra as Object)
@@ -96,7 +108,63 @@ sub showCards(title as String, cards as Object, extra as Object)
     for each item in cards
         buttons.Push({title:item.title,op:"detail",id:item.id})
     end for
+    m.cardSnapshot={page:m.page,title:title,cards:cards,extra:extra}
     render(title,buttons,cards)
+end sub
+
+sub showCategories()
+    m.page="categories"
+    actions=[{title:"Voltar",op:"providerMenu"},{title:"Pesquisar",op:"search"}]
+    for each group in m.homeGroups
+        actions.Push({title:group.title,op:"category",group:group})
+    end for
+    render(m.provider,actions,[])
+    if m.homeGroups.Count()=0 then m.status.text="Esta extensão não oferece categorias. Use Pesquisar."
+end sub
+
+sub showCategoryGroups()
+    m.page="categoryGroups"
+    actions=[{title:"Voltar às categorias",op:"categoriesMenu"}]
+    if m.categoryNext then actions.Push({title:"Próxima página",op:"nextCategory"})
+    if m.categoryPage>1 then actions.Push({title:"Página anterior",op:"prevCategory"})
+    for each group in m.categoryGroups
+        actions.Push({title:group.title,op:"categoryGroup",group:group})
+    end for
+    render("Categorias • página "+m.categoryPage.ToStr(),actions,[])
+end sub
+
+sub showCategoryCards(group as Object)
+    m.page="category"
+    extra=[{title:"Voltar às categorias",op:"categoriesMenu"}]
+    if m.categoryGroups.Count()>1 then extra.Push({title:"Outros grupos",op:"categoryGroupsMenu"})
+    if m.categoryNext then extra.Push({title:"Próxima página",op:"nextCategory"})
+    if m.categoryPage>1 then extra.Push({title:"Página anterior",op:"prevCategory"})
+    showCards(group.title,group.items,extra)
+end sub
+
+sub useCategoryResult(result as Object)
+    m.categoryGroups=result.groups
+    m.categoryNext=result.next=true
+    if m.categoryGroups.Count()=1
+        showCategoryCards(m.categoryGroups[0])
+    else
+        showCategoryGroups()
+    end if
+    if m.categoryGroups.Count()=0 then m.status.text="Nenhum resultado nesta categoria."
+end sub
+
+sub loadCategory()
+    m.categoryKey=m.provider+"|"+m.categoryIndex.ToStr()+"|"+m.categoryPage.ToStr()
+    cached=m.pageCache[m.categoryKey]
+    if cached<>invalid
+        if m.cacheClock.TotalSeconds()-cached.saved<90
+            m.status.text=""
+            useCategoryResult(cached.result)
+            return
+        end if
+        m.pageCache.Delete(m.categoryKey)
+    end if
+    startJob("category",{provider:m.provider,index:m.categoryIndex,page:m.categoryPage})
 end sub
 
 sub showDetail()
@@ -141,16 +209,16 @@ sub onJob(event as Object)
         render("Celulares encontrados",buttons,[])
         m.status.text="No celular, selecione Conectar ao lado da sua Roku."
     else if op="hello"
-        if r.protocol<>3
-            m.status.text="APK Android antigo. Instale o APK CloudStream Roku 0.3, encerre o compartilhamento antigo e ative novamente."
+        if r.protocol<>4
+            m.status.text="APK Android antigo. Instale o APK CloudStream Roku 0.4, encerre o compartilhamento antigo e ative novamente."
             return
         end if
         m.status.text="No celular, aperte Conectar e depois digite o código."
         keyboard("pin","Código de seis números","")
     else if op="pair"
-        if r.protocol<>3
+        if r.protocol<>4
             m.token=""
-            m.status.text="APK Android antigo. Atualize para CloudStream Roku 0.3 e reinicie o compartilhamento."
+            m.status.text="APK Android antigo. Atualize para CloudStream Roku 0.4 e reinicie o compartilhamento."
             return
         end if
         m.token=r.token
@@ -165,12 +233,17 @@ sub onJob(event as Object)
         actions.Push({title:"Desconectar",op:"disconnect"})
         render("Extensões autorizadas",actions,[])
     else if op="home"
-        m.page="categories"
-        actions=[{title:"Voltar",op:"providerMenu"},{title:"Pesquisar",op:"search"}]
-        for each group in r.groups
-            actions.Push({title:group.title,op:"category",group:group})
-        end for
-        render(m.provider,actions,[])
+        m.homeGroups=r.groups
+        showCategories()
+    else if op="category"
+        if m.pageCache.DoesExist(m.categoryKey) then m.pageCache.Delete(m.categoryKey)
+        m.pageCache[m.categoryKey]={saved:m.cacheClock.TotalSeconds(),result:r}
+        m.cacheOrder.Push(m.categoryKey)
+        while m.cacheOrder.Count()>3
+            stale=m.cacheOrder.Shift()
+            if stale<>m.categoryKey then m.pageCache.Delete(stale)
+        end while
+        useCategoryResult(r)
     else if op="search" or op="favorites"
         m.page=op
         extra=[]
@@ -219,27 +292,42 @@ sub dispatch(a as Object)
     if op="pairDevice"
         m.origin=a.origin
         keyboard("pin","Código de seis números","")
-    else if op="testMp4" or op="testHls"
+    else if op="testMp4" or op="testHls" or op="testHlsAdaptive"
         m.testMode=true
         m.episode={title:"Teste público de reprodução"}
         if op="testMp4"
             m.chosen={url:"https://developer.mozilla.org/shared-assets/videos/flower.mp4",format:"mp4",headers:[]}
+        else if op="testHls"
+            m.chosen={url:"https://test-streams.mux.dev/x36xhzz/url_6/193039199_mp4_h264_aac_hq_7.m3u8",format:"hls",headers:[]}
         else
-            m.chosen={url:"https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",format:"hls",headers:[]}
+            m.chosen={url:"https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",format:"hls",headers:[]}
         end if
         m.subs=[]
         playVideo(0)
     else if op="selectProvider"
         m.provider=a.id
+        m.homeGroups=[]
+        m.pageCache={}
+        m.cacheOrder=[]
+        m.cardSnapshot=invalid
         showProvider()
     else if op="providerMenu"
         if m.provider="" then showProviders() else showProvider()
     else if op="home"
         startJob("home",{provider:m.provider,page:1})
     else if op="category"
-        m.category=a.group
-        m.page="category"
-        showCards(a.group.title,a.group.items,[])
+        m.categoryIndex=a.group.index
+        m.categoryPage=1
+        loadCategory()
+    else if op="categoryGroup"
+        showCategoryCards(a.group)
+    else if op="categoriesMenu"
+        showCategories()
+    else if op="categoryGroupsMenu"
+        showCategoryGroups()
+    else if op="nextCategory" or op="prevCategory"
+        if op="nextCategory" then m.categoryPage=m.categoryPage+1 else m.categoryPage=m.categoryPage-1
+        loadCategory()
     else if op="search"
         keyboard("search","Pesquisar",m.query)
     else if op="nextSearch" or op="prevSearch"
@@ -275,19 +363,20 @@ sub dispatch(a as Object)
         m.origin=""
         m.token=""
         m.provider=""
+        m.pageCache={}
+        m.cacheOrder=[]
+        m.cardSnapshot=invalid
         m.pending=invalid
         showConnect()
     end if
 end sub
 
 sub backCatalog()
-    if m.catalogPage="category" and m.category<>invalid
-        m.page="category"
-        showCards(m.category.title,m.category.items,[])
-    else if m.catalogPage="search"
-        startJob("search",{provider:m.provider,query:m.query,page:m.resultPage})
-    else if m.catalogPage="favorites"
-        startJob("favorites",{})
+    if m.cardSnapshot<>invalid
+        snapshot=m.cardSnapshot
+        m.page=snapshot.page
+        m.status.text=""
+        showCards(snapshot.title,snapshot.cards,snapshot.extra)
     else
         showProvider()
     end if
@@ -332,7 +421,14 @@ sub playVideo(position as Integer)
     content.title=m.episode.title
     content.url=m.chosen.url
     content.streamFormat=m.chosen.format
-    content.playStart=position
+    if position>0 then content.playStart=position
+    if content.streamFormat="hls" or content.streamFormat="dash"
+        content.adaptiveMaxStartBitrate=1200
+        content.adaptiveMinStartBitrate=0
+    end if
+    if content.streamFormat="dash" then content.filterCodecProfiles=true
+    agent=CreateObject("roHttpAgent")
+    m.video.SetHttpAgent(agent)
     content.httpCertificatesFile="common:/certs/ca-bundle.crt"
     content.httpSendClientCertificate=false
     content.httpCookies=[]
@@ -344,6 +440,8 @@ sub playVideo(position as Integer)
     end for
     if tracks.Count()>0 then content.subtitleTracks=tracks
     m.lastPosition=-1
+    m.underruns=0
+    m.hadUnderrun=false
     m.video.content=content
     m.video.visible=true
     m.video.SetFocus(true)
@@ -351,7 +449,7 @@ sub playVideo(position as Integer)
 end sub
 
 sub onPosition()
-    if not m.video.visible or m.episode=invalid then return
+    if not m.video.visible or m.episode=invalid or m.video.position=invalid then return
     positionSeconds=Int(m.video.position)
     if positionSeconds<0 or positionSeconds=m.lastPosition then return
     m.lastPosition=positionSeconds
@@ -359,7 +457,7 @@ sub onPosition()
 end sub
 
 sub queueProgress(completed as Boolean)
-    if m.testMode or m.episode=invalid or m.token="" then return
+    if m.testMode or m.episode=invalid or m.token="" or m.video.position=invalid or m.video.duration<=0 then return
     m.pending={id:m.episode.id,position:Int(m.video.position),duration:Int(m.video.duration),completed:completed}
     flushProgress()
 end sub
@@ -388,18 +486,41 @@ sub closeVideo()
     m.menu.SetFocus(true)
 end sub
 
+sub onBuffering()
+    if not m.video.visible then return
+    info=m.video.bufferingStatus
+    if info=invalid
+        m.hadUnderrun=false
+    else if info.isUnderrun=true and not m.hadUnderrun
+        m.underruns=m.underruns+1
+        m.hadUnderrun=true
+    end if
+end sub
+
+function playbackSummary() as String
+    message="Interrupções de buffer: "+m.underruns.ToStr()
+    segment=m.video.streamingSegment
+    if segment<>invalid
+        if segment.width<>invalid and segment.height<>invalid then message=message+" • "+segment.width.ToStr()+"x"+segment.height.ToStr()
+    end if
+    return message
+end function
+
 sub onVideoState()
     if not m.video.visible then return
     if m.video.state="finished"
         queueProgress(true)
+        summary=playbackSummary()
         closeVideo()
-        if m.testMode then m.status.text="Teste concluído: o player reproduziu o vídeo público."
+        if m.testMode then m.status.text="Teste concluído. "+summary
     else if m.video.state="error"
+        code=m.video.errorCode.ToStr()
+        summary=playbackSummary()
         closeVideo()
         if m.testMode
-            m.status.text="Falha no teste público ("+m.video.errorCode.ToStr()+"). Confira internet, firmware e codecs da TV."
+            m.status.text="Falha no teste público ("+code+"). "+summary
         else
-            m.status.text="Falha ao reproduzir ("+m.video.errorCode.ToStr()+"). Teste MP4/HLS no menu e escolha outra fonte autorizada."
+            m.status.text="Falha ao reproduzir ("+code+"). "+summary+" • Selecione outra fonte autorizada."
         end if
     else if m.video.state="paused"
         onPosition()
@@ -412,8 +533,9 @@ function onKeyEvent(key as String,press as Boolean) as Boolean
         if key="back"
             onPosition()
             wasPlaying=m.video.state="playing" or m.video.state="paused"
+            summary=playbackSummary()
             closeVideo()
-            if m.testMode and wasPlaying then m.status.text="Teste público reproduzido com sucesso."
+            if m.testMode and wasPlaying then m.status.text="Teste público: "+summary
             return true
         end if
         return false
@@ -432,8 +554,10 @@ function onKeyEvent(key as String,press as Boolean) as Boolean
             showDetail()
         else if m.page="detail"
             backCatalog()
-        else if m.page="category"
-            startJob("home",{provider:m.provider,page:1})
+        else if m.page="category" or m.page="categoryGroups"
+            showCategories()
+        else if m.page="categories"
+            showProvider()
         else if m.page="providers" or m.page="devices"
             showConnect()
         else if m.page="connect"
