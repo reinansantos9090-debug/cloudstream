@@ -288,6 +288,7 @@ object SettingsFragmentScreen : Screen {
                             screens.forEach { settingsTab ->
                                 SettingsTab(settingsTab)
                             }
+                            com.lagradost.cloudstream3.roku.RokuSettingsEntry()
                             BuildStamp()
                         }
                     })
