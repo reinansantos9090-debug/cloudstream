@@ -33,6 +33,7 @@ fun RokuSettingsEntry() {
                     }
                 }else{
                     Text("Na TV, escolha Procurar celular.")
+                    state.origin?.let { Text("Endereço manual: "+it) }
                     state.peers.forEach{p->
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Text(p.name,Modifier.weight(1f))

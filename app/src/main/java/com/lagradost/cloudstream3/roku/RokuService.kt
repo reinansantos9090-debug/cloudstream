@@ -34,7 +34,7 @@ class RokuService: Service() {
             multicast=applicationContext.getSystemService(WifiManager::class.java)?.createMulticastLock("CloudStreamRoku")?.apply { setReferenceCounted(false);acquire() }
             thread(isDaemon=true,name="cloudstream-roku-start"){
                 try {
-                    val created=RokuBridge(applicationContext,allowed)
+                    val created=RokuBridge(applicationContext,allowed) { if(!destroyed) stopSelf() }
                     synchronized(this){if(destroyed)created.close() else bridge=created}
                 }catch(_:Exception){if(!destroyed){RokuSession.state.value=RokuState(error="Não foi possível iniciar o servidor local.");stopSelf()}}
             }

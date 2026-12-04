@@ -70,7 +70,7 @@ sub startJob(op as String, body as Object)
     m.status.text="Carregando..."
     m.job=CreateObject("roSGNode","BridgeTask")
     m.job.operation=op
-    if op="discover" or op="pair"
+    if op="discover" or op="pair" or op="hello"
         m.job.input=body
     else
         m.job.input={origin:m.origin,token:m.token,body:body}
@@ -139,6 +139,9 @@ sub onJob(event as Object)
         buttons.Push({title:"Conectar por endereço",op:"manual"})
         render("Celulares encontrados",buttons,[])
         m.status.text="No celular, selecione Conectar ao lado da sua Roku."
+    else if op="hello"
+        m.status.text="No celular, aperte Conectar e depois digite o código."
+        keyboard("pin","Código de seis números","")
     else if op="pair"
         m.token=r.token
         showProviders()
@@ -287,7 +290,7 @@ sub onKeyboard(event as Object)
         startJob("pair",{origin:m.origin,code:value})
     else if m.keyboardKind="address"
         m.origin=value
-        keyboard("pin","Código de seis números","")
+        startJob("hello",{origin:m.origin})
     else if m.keyboardKind="search"
         m.query=value
         m.resultPage=1
@@ -309,8 +312,8 @@ sub playVideo(position as Integer)
     content.streamFormat=m.chosen.format
     content.playStart=position
     tracks=[]
-    for each sub in m.subs
-        tracks.Push({Language:"und",Description:sub.name,TrackName:sub.url})
+    for each caption in m.subs
+        tracks.Push({Language:caption.language,Description:caption.name,TrackName:caption.url})
     end for
     if tracks.Count()>0 then content.subtitleTracks=tracks
     m.lastPosition=-1

@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 internal data class RokuPeer(val ip: String, val name: String)
-internal data class RokuState(val running: Boolean = false, val peers: List<RokuPeer> = emptyList(), val pin: String? = null, val connected: String? = null, val error: String? = null)
+internal data class RokuState(val running: Boolean = false, val peers: List<RokuPeer> = emptyList(), val pin: String? = null, val connected: String? = null, val error: String? = null, val origin: String? = null)
 internal object RokuSession {
     val state = MutableStateFlow(RokuState())
     fun providers(): List<MainAPI> = APIHolder.apis.withLock { APIHolder.apis.toList() }.distinctBy { it.name }.sortedBy { it.name }
@@ -34,7 +34,7 @@ internal object RokuSession {
 
 /** Only explicitly selected, authorized providers are visible. No URL proxy,
  * credential forwarding, extension installation, DRM or access-control bypass. */
-internal class RokuBridge(context: Context, private val allowed: Set<String>) : Closeable {
+internal class RokuBridge(context: Context, private val allowed: Set<String>, private val onClosed: () -> Unit) : Closeable {
     private val account = DataStoreHelper.currentAccount
     private val cm = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
     private val net = cm.allNetworks.firstOrNull { n ->
@@ -89,7 +89,7 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>) : 
         val now=System.currentTimeMillis()
         peers.entries.removeAll { now-it.value.second>45000 && it.key!=connected && it.key!=approved }
         if(now>expiry) { pin=null; approved=null }
-        RokuSession.state.value=RokuState(!closed,peers.map { RokuPeer(it.key,it.value.first) },pin,connected)
+        RokuSession.state.value=RokuState(!closed,peers.map { RokuPeer(it.key,it.value.first) },pin,connected,origin="http://"+local.address.hostAddress+":"+server.localPort)
     }
     @Synchronized fun approve(ip:String) {
         if(!active() || ip !in peers) return
@@ -218,8 +218,8 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>) : 
                 APIRepository(api(ep.parent.apiName)).loadLinks(ep.data,true,{ sub ->
                     // Plain public external SRT/VTT only. No credentials.
                     val url=secureUrl(sub.url)
-                    if(url.substringBefore('?').endsWith(".srt",true)||url.substringBefore('?').endsWith(".vtt",true))
-                        subs.add(JSONObject().put("url",url).put("name","Legenda"))
+                    if(sub.headers.isNullOrEmpty() && (url.substringBefore('?').endsWith(".srt",true)||url.substringBefore('?').endsWith(".vtt",true)))
+                        subs.add(JSONObject().put("url",url).put("name",sub.lang.take(80)).put("language",sub.langTag ?: "und"))
                 },{ link ->
                     val url=secureUrl(link.url)
                     val format=when(link.type) { ExtractorLinkType.VIDEO -> if(url.substringBefore('?').endsWith(".mkv",true)) "mkv" else "mp4"; ExtractorLinkType.M3U8 -> "hls"; ExtractorLinkType.DASH -> "dash"; else -> "" }
@@ -269,7 +269,13 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>) : 
         val body=ByteArray(length);DataInputStream(input).readFully(body)
         val b=JSONObject(String(body,Charsets.UTF_8));val ip=socket.inetAddress.hostAddress?:return
         val parts=req[1].split('/')
-        val result=if(req[1]=="/pair") {
+        val result=if(req[1]=="/hello") {
+            synchronized(this) {
+                if(peers.size<20 || ip in peers) peers[ip]=b.optString("name","Roku TV").take(80) to System.currentTimeMillis()
+                emit()
+            }
+            ok()
+        } else if(req[1]=="/pair") {
             val key=pair(ip,b.optString("code"));if(key==null)fail("Código inválido ou expirado.") else ok().put("token",key)
         } else if(parts.size==3 && authorized(ip,parts[1])) {
             try { synchronized(apiLock) { if(!authorized(ip,parts[1])) fail("Sessão encerrada.") else runBlocking { withTimeout(90000) { operation(parts[2],b) } } } }
@@ -282,5 +288,6 @@ internal class RokuBridge(context: Context, private val allowed: Set<String>) : 
         if(closed)return
         closed=true;runCatching{server.close()};runCatching{udp.close()};sockets.forEach{runCatching{it.close()}}
         RokuSession.state.value=RokuState()
+        onClosed()
     }
 }

@@ -32,7 +32,7 @@ function discover() as Object
             if udp.IsReadable()
                 response = ParseJson(udp.ReceiveStr(1024))
                 if type(response) = "roAssociativeArray"
-                    if response.type = "cloudstream-android-v1" and type(response.origin) = "roString"
+                    if response.type = "cloudstream-android-v1" and (type(response.origin) = "roString" or type(response.origin) = "String")
                         if validOrigin(response.origin)
                             sender = udp.GetReceivedFromAddress()
                             if sender <> invalid
@@ -81,6 +81,11 @@ sub runJob()
     result = {ok:false,error:"Sessão inválida."}
     if op = "discover"
         result = discover()
+    else if op = "hello"
+        if validOrigin(data.origin)
+            info = CreateObject("roDeviceInfo")
+            result = request(data.origin+"/hello",{name:info.GetModelDisplayName()})
+        end if
     else if op = "pair"
         if validOrigin(data.origin)
             pattern = CreateObject("roRegex","^[0-9]{6}$","")
