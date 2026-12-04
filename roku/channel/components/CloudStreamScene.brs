@@ -325,9 +325,9 @@ end sub
 
 sub onPosition()
     if not m.video.visible or m.episode=invalid then return
-    pos=Int(m.video.position)
-    if pos<0 or pos=m.lastPosition then return
-    m.lastPosition=pos
+    positionSeconds=Int(m.video.position)
+    if positionSeconds<0 or positionSeconds=m.lastPosition then return
+    m.lastPosition=positionSeconds
     queueProgress(false)
 end sub
 
